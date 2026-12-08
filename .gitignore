@@ -8,3 +8,6 @@ __pycache__/
 .wrangler/
 **/.wrangler/
 **/cache/
+
+# macOS Finder folder-view files
+.DS_Store
