@@ -363,7 +363,9 @@ def fetch_playlist_video_ids_api(playlist_id, api_key, cap=200):
     the most recent ones (see fetch_playlist_entries_by_views()). `cap`
     bounds quota/runtime on an unexpectedly huge playlist; none of this
     channel's topic playlists are anywhere near it. Skips deleted/private
-    placeholder entries. Returns [] on any failure."""
+    placeholder entries. Returns None on any failure (so a caller can tell
+    "couldn't load it" apart from a playlist that loaded but is genuinely
+    empty, which returns [])."""
     entries = []
     page_token = ""
     try:
@@ -389,7 +391,7 @@ def fetch_playlist_video_ids_api(playlist_id, api_key, cap=200):
                 break
     except Exception as e:
         print(f"Could not list videos in playlist {playlist_id}: {e}", file=sys.stderr)
-        return []
+        return None
     return entries[:cap]
 
 
@@ -453,9 +455,12 @@ def fetch_playlist_entries_by_views(playlist_id, api_key, limit=5):
     (see SHORTS_MAX_DURATION_SECONDS), so one can never win a spot in a
     topic's rotation pool no matter how many views it has. Used to build
     each topic's rotation pool of proven, popular videos on the homepage
-    instead of just its newest (see build_topics_grid_html()). Returns []
-    if the playlist can't be listed at all."""
+    instead of just its newest (see build_topics_grid_html()). Returns None
+    if the playlist can't be listed at all (a load failure), and [] if it
+    loaded but has no full-length videos (empty, or Shorts only)."""
     entries = fetch_playlist_video_ids_api(playlist_id, api_key)
+    if entries is None:
+        return None
     if not entries:
         return []
     stats = fetch_video_stats([e["video_id"] for e in entries], api_key)
@@ -568,9 +573,15 @@ def build_topics_grid_html():
     a video already claimed elsewhere if it has no unclaimed candidates
     left at all (duplicate allowed rather than an empty card).
 
+    A playlist that loads fine but has no full-length videos (empty, or
+    Shorts only) is skipped with a GitHub Actions warning instead of
+    blocking the grid, so a playlist the host removed or emptied can't
+    freeze 'What we cover' on stale cards.
+
     Returns None (not a partial result) if the API key is missing, the
-    channel/playlist list can't be fetched, or ANY individual playlist
-    (including the Full Episodes one used for de-dupe) fails to fetch. A
+    channel/playlist list can't be fetched, every playlist was skipped, or
+    ANY individual playlist (including the Full Episodes one used for
+    de-dupe) fails to LOAD. A
     half-built grid would be worse than leaving the homepage untouched: it
     would silently drop topics rather than fail loudly, and the missing
     cards wouldn't come back until the next successful run overwrote them."""
@@ -605,9 +616,17 @@ def build_topics_grid_html():
         # this only changes how many of those it returns) so there's room
         # left over after dropping anything in used_video_ids.
         candidates = fetch_playlist_entries_by_views(pl["id"], api_key, limit=TOPIC_POOL_SIZE + 12)
-        if not candidates:
-            print(f"Playlist '{pl['title']}' unreachable, empty, or contains only Shorts — aborting topics-grid update.", file=sys.stderr)
+        if candidates is None:
+            # A real load failure — can't tell what's in there, so don't
+            # risk publishing a grid that silently drops a topic.
+            print(f"Playlist '{pl['title']}' could not be loaded — aborting topics-grid update.", file=sys.stderr)
             return None
+        if not candidates:
+            # Loaded fine, but nothing full-length to show (empty or Shorts
+            # only). Leave it off the homepage; the rest of the grid is fine.
+            # Deterministic, so it can't cause the auto-commit loop.
+            print(f"::warning::Skipping playlist '{pl['title']}' in 'What we cover' — no full-length videos (empty or Shorts only).")
+            continue
         pool = [e for e in candidates if e["video_id"] not in used_video_ids]
         if not pool:
             # Every candidate is already claimed by another topic (likely on
@@ -629,6 +648,9 @@ def build_topics_grid_html():
                 pool_json=pool_json,
             )
         )
+    if not cards:
+        print("Every topic playlist was skipped — aborting topics-grid update.", file=sys.stderr)
+        return None
     return "\n".join(cards)
 
 

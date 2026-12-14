@@ -126,9 +126,19 @@ every page load/visit, implement it in `script.js`, not here.
   skipped for that run (everything else still runs normally).
 - `build_topics_grid_html()` returns `None` (never a partial grid) if the
   API key is missing, the channel/playlist list can't be fetched, or *any*
-  individual playlist fails — a half-built grid would silently drop topics
-  rather than fail loudly, and wouldn't come back until the next
-  successful run overwrote it.
+  individual playlist fails to **load** — a half-built grid would silently
+  drop topics rather than fail loudly, and wouldn't come back until the
+  next successful run overwrote it.
+- A playlist that **loads fine but has no full-length videos** (empty, or
+  Shorts only) is *skipped*, with a `::warning::` line in the Actions log
+  (yellow annotation), and the rest of the grid is still built. (Before
+  2026-12-14 this aborted the whole grid, which silently froze the
+  homepage on stale cards — e.g. a Shorts-only "The Best Of" playlist
+  blocked removed playlists from ever disappearing.) If *every* playlist is
+  skipped, the grid is left unchanged.
+- Playlists deleted or made private on YouTube vanish from the channel's
+  public playlist list, so their cards disappear on the next successful
+  run with no code change.
 
 ## Testing this script
 
