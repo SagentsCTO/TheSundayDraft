@@ -63,7 +63,8 @@ want the script's next run to still make sense of them.
 
 `.github/workflows/sync-episodes.yml` runs this script:
 
-- **Weekly**, Monday 14:00 UTC (the day after new Sunday episodes drop)
+- **Daily**, 14:00 UTC (it used to be weekly on Mondays; daily means a new
+  episode or playlist change shows up within a day)
 - **On every GitHub Pages `page_build` event** — which fires automatically
   after *any* push to `main`, **including this workflow's own auto-commit**
 - Manually, via `workflow_dispatch`
@@ -115,9 +116,24 @@ every page load/visit, implement it in `script.js`, not here.
   `FULL_EPISODES_PLAYLIST_ID` and `AUDIO_RSS_PLAYLIST_ID`
   (`EXCLUDED_TOPIC_PLAYLIST_IDS`). A new playlist on the channel shows up
   automatically, no code change needed.
+- **Card order (since 2026-12-14):** the playlist with the most recently
+  uploaded full-length video comes first. The date is each video's own
+  upload date (`contentDetails.videoPublishedAt` from `playlistItems.list`,
+  so no extra API calls). Shorts don't count. Ties fall back to playlist
+  creation date, then playlist ID, so the order is the same on every run.
+  Only the *order* uses upload dates — what each card shows is still its
+  most-viewed videos. (Before this, cards were ordered by when the
+  playlist was created.)
 - `fetch_playlist_entries_by_views()` paginates the entire playlist,
   batches view-count lookups (`videos.list`, 50 IDs per call — the API
-  max), and returns the top `limit` most-viewed videos, most-viewed first.
+  max), and returns the top `limit` most-viewed videos, most-viewed first
+  (`limit=None` returns all of them; the grid builder uses that so it can
+  also find each playlist's newest video).
+- A video added to the same playlist twice is only counted once (before
+  2026-12-14 it could appear twice in one card's rotation pool).
+- Cards claim videos in display order: a video already used by a card
+  higher up the page (or the featured "Latest episode") isn't reused
+  further down unless a card has nothing else to show.
 - The homepage's featured "Latest episode" video is excluded from each
   topic's pool when possible (so the homepage doesn't show the same video
   twice); if that's a playlist's only video, it's shown anyway — a
@@ -142,6 +158,17 @@ every page load/visit, implement it in `script.js`, not here.
 
 ## Testing this script
 
+There's a ready-made offline test for the "What we cover" grid:
+
+```bash
+python3 tests/test_topics_grid.py   # prints "ALL OK"
+```
+
+It checks the card order, that each card still shows its most-viewed
+video, no duplicates inside a pool, repeat runs give identical output, and
+that a playlist that fails to load aborts the grid. Extend it when this
+area changes.
+
 No network or real API key needed for logic tests — monkey-patch the
 network-calling functions on the imported module before calling the
 function under test, e.g.:
@@ -163,6 +190,7 @@ Things worth asserting whenever this area changes:
 
 - Output is **byte-identical across repeated calls** with the same input
   data (the property the whole loop incident hinged on)
+- Cards are ordered newest-upload first, and ties are broken deterministically
 - The static fallback (`href`/`img`/`h3`) is the single most-viewed video
 - `data-pool` is valid JSON and safely escaped for an HTML attribute (test
   with a title containing quotes/ampersands/apostrophes)

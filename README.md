@@ -5,7 +5,7 @@ Live at [thesundaydraft.com](https://thesundaydraft.com), hosted free on GitHub 
 ## What's wired up
 
 - **Latest episode** embeds a YouTube playlist video (`FULL_EPISODES_PLAYLIST_ID` in `scripts/sync_episodes.py`) — it auto-updates when a new episode is added to that playlist, no maintenance required.
-- **What we cover** shows each topic playlist's most-viewed video, with a client-side refresh-to-see-another rotation — see `docs/EPISODE_SYNC.md`.
+- **What we cover** has one card per topic playlist, with the playlist that has the newest upload first. Each card rotates through that playlist's most-viewed videos on every page load — see `docs/EPISODE_SYNC.md`.
 - **Book a conversation** (`book.html`) lets visitors book a recording slot via Cal.com, through a Cloudflare Worker proxy — see `docs/BOOKING_SYSTEM.md`.
 - **Newsletter** embeds your real Substack subscribe widget.
 - **Listen everywhere** links to your real YouTube, Spotify, and Apple Podcasts pages.
@@ -17,30 +17,28 @@ Live at [thesundaydraft.com](https://thesundaydraft.com), hosted free on GitHub 
 
 For anyone (human or Claude) picking this project back up:
 
-- **`CLAUDE.md`** — start here: project rules, architecture map, gotchas
+- **`docs/README.md`** — start here: plain-English guide to how the site works, common tasks, troubleshooting
+- **`docs/DEVELOPER_GUIDE.md`** — files, tests, and rules for changing code
+- **`CLAUDE.md`** — project rules and gotchas for Claude sessions
 - **`docs/EPISODE_SYNC.md`** — the episode/homepage automation in depth
 - **`docs/BOOKING_SYSTEM.md`** — the Cal.com booking system in depth
 - **`cal-worker/README.md`** — booking Worker setup/redeploy steps
 
 ## Fully automatic new episodes
 
-`.github/workflows/sync-episodes.yml` runs `scripts/sync_episodes.py` every Monday at 14:00 UTC (the day after new Sunday episodes drop) on GitHub's own servers — no laptop, no push from you, no asking Claude. It:
+`.github/workflows/sync-episodes.yml` runs `scripts/sync_episodes.py` every day at 14:00 UTC (and after every GitHub Pages build) on GitHub's own servers — no laptop, no push from you, no asking Claude. It:
 
-1. Checks the "Full Episodes" YouTube playlist's RSS feed for any video not already in `episodes/episodes.json`.
-2. Generates a full show-notes page for it (`episodes/{slug}.html`) with a YouTube embed, cleaned-up description, and SEO/structured-data tags.
-3. Regenerates `episodes/index.html` and `sitemap.xml`.
-4. Updates the homepage's "Latest episode" blurb and "Read the full show notes" link.
-5. Commits and pushes automatically — only if there's actually something new (safe to run every week forever).
+1. Checks Apple Podcasts for any episode not already in `episodes/episodes.json`.
+2. Generates a full show-notes page for it (`episodes/{slug}.html`) with the Apple show notes, cleaned up, plus SEO/structured-data tags. (Episode pages deliberately have no YouTube embed.)
+3. Regenerates `episodes/index.html` and `sitemap.xml`, and refreshes older pages whose notes were edited on Apple.
+4. Updates the homepage's "Latest episode" blurb, "Read the full show notes" link, and "What we cover" cards.
+5. Commits and pushes automatically — only if something actually changed (safe to run every day forever).
 
 **One-time setup required:** GitHub Actions needs permission to push. In the repo, go to Settings → Actions → General → Workflow permissions, and select "Read and write permissions," then Save. Without this, the workflow will run but fail on the push step.
 
-**To test it right now** instead of waiting for Monday: go to the Actions tab → "Sync new episodes" → Run workflow. Check the run log — it'll either say "No new episodes found" (if the playlist hasn't changed) or show you exactly what it generated.
+**To test it right now** instead of waiting for the daily run: go to the Actions tab → "Sync new episodes" → Run workflow. Check the run log — it'll either say "No new episodes found" (if the playlist hasn't changed) or show you exactly what it generated.
 
-**What it won't get right automatically:** the YouTube video description becomes the show notes verbatim (minus obvious CTA/timestamp lines it filters out), so it won't read as polished as the hand-written ones. If you want it curated, just message Claude with the episode details and ask for a page instead of waiting for the bot.
-
-## Optional: a real video embed instead of audio
-
-If you'd rather show video on the homepage, send the YouTube link to a specific full episode (not a Short) and the Spotify embed can be swapped for a direct video embed. Best long-term fix: create a dedicated "Full Episodes" playlist on YouTube (excluding Shorts) and add each episode to it going forward — the embed can point at that playlist so it keeps auto-updating without breaking on Shorts.
+**What it won't get right automatically:** the Apple show notes become the page text almost verbatim (minus obvious CTA/timestamp lines and the Substack footer it filters out), so it won't read as polished as a hand-written page. To change a page's text, edit the notes on Apple and the next run picks it up.
 
 ## Pushing future changes
 

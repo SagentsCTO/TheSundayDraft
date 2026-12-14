@@ -114,9 +114,9 @@ month's availability is currently being viewed.
   (`/opt/pw-browsers/chromium`) drives the actual click-through flow
   (pick a day → pick a slot → fill the form → confirm), plus the
   conflict/error path.
-- These test scripts aren't checked into this repo yet — they're quick to
-  recreate from the patterns above, or ask for them to be added under a
-  `tests/` folder so they don't need rebuilding each session.
+- These booking test scripts aren't checked into this repo yet — they're
+  quick to recreate from the patterns above. If they're added, put them in
+  the `tests/` folder (which already holds the episode-sync tests).
 - **Never live-test `POST /api/book` against production** — it creates a
   real event on the actual Cal.com calendar. Availability (`GET`) is safe
   to hit live.

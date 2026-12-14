@@ -39,7 +39,9 @@ for the same reason — it's his Cloudflare session. Give him the command.
 | `index.html`, `styles.css`, `script.js` | The homepage. Mostly hand-edited, except two marker-delimited sections auto-rewritten by the sync script (see docs/EPISODE_SYNC.md) |
 | `episodes/` | Auto-generated show-notes pages + `episodes/index.html`, one per episode |
 | `scripts/sync_episodes.py` | The automation that keeps episodes/homepage current — see **docs/EPISODE_SYNC.md** |
-| `.github/workflows/sync-episodes.yml` | Runs the sync script on a schedule + on every Pages build + manually |
+| `.github/workflows/sync-episodes.yml` | Runs the sync script daily at 14:00 UTC + on every Pages build + manually |
+| `tests/` | Checked-in offline tests (see "Testing conventions" below) |
+| `docs/` | Project docs — start at **docs/README.md** |
 | `book.html` | Custom "book a conversation" page — see **docs/BOOKING_SYSTEM.md** |
 | `cal-worker/` | Cloudflare Worker that proxies Cal.com's API (holds the real API key) — see **docs/BOOKING_SYSTEM.md** and `cal-worker/README.md` |
 | `sitemap.xml`, `robots.txt`, `CNAME` | Standard static-site plumbing, auto/rarely touched |
@@ -61,7 +63,7 @@ This isn't optional — skipping it has caused real conflicts before.
 ## Hard-won gotchas
 
 - **Never let anything `sync_episodes.py` writes to `index.html` be
-  non-deterministic run-to-run.** This script runs on a weekly cron *and*
+  non-deterministic run-to-run.** This script runs on a daily cron *and*
   on every GitHub Pages `page_build` event — including the `page_build`
   triggered by the workflow's own auto-commit. If a run's output can
   differ from the previous run for no reason other than randomness, the
@@ -112,14 +114,19 @@ This isn't optional — skipping it has caused real conflicts before.
 - `book.html` changes: a tiny local Node HTTP server that serves the file
   with `WORKER_BASE_URL` rewritten to same-origin, mocking the Worker's
   routes, driven by Playwright (`/opt/pw-browsers/chromium`) for the real
-  click-through flow. These test scripts aren't checked into the repo —
-  ask for them to be recreated (the pattern is simple, see this file's
-  history/docs) or request they be added under a `tests/` folder.
+  click-through flow. The Worker and `book.html` test scripts aren't
+  checked in yet — recreate them from the pattern, and put them in
+  `tests/` if they're kept.
+- Checked-in tests live in `tests/`. Today that's
+  `tests/test_topics_grid.py` (the "What we cover" grid: card order,
+  pools, determinism). Run with `python3 tests/test_topics_grid.py`.
 - Never live-test `POST /api/book` against production — it creates a real
   Cal.com booking on the user's actual calendar.
 
 ## More detail
 
+- **docs/README.md** — plain-English guide for Raj, and the index of all docs.
+- **docs/DEVELOPER_GUIDE.md** — files, tests, homepage content sources, deploying.
 - **docs/EPISODE_SYNC.md** — the episode/homepage automation, the marker
   system, data-source fallback chain, and the auto-commit-loop incident.
 - **docs/BOOKING_SYSTEM.md** — the Cal.com booking system end to end.

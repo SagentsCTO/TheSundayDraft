@@ -93,7 +93,8 @@ FULL_EPISODES_PLAYLIST_ID = "PLCxPsA1wKBkk"
 AUDIO_RSS_PLAYLIST_ID = "PLVmSsoYIlm7fbnYQh4ZGK8M-l3KNtk1iX"
 
 # "What we cover" homepage section: one card per topic playlist on the
-# channel, each showing the latest video from that playlist. The list of
+# channel, each rotating through that playlist's most-viewed videos, with
+# the playlist that has the newest upload placed first. The list of
 # topic playlists is no longer hardcoded — it's discovered automatically
 # from the channel via the YouTube Data API (see fetch_channel_playlists()),
 # so a newly created playlist shows up on its own, no code change needed.
@@ -356,17 +357,23 @@ def fetch_playlist_entries(playlist_id, limit=5):
 
 
 def fetch_playlist_video_ids_api(playlist_id, api_key, cap=200):
-    """Every {video_id, title} in a playlist (paginated through
+    """Every {video_id, title, published} in a playlist (paginated through
     playlistItems.list), up to `cap` items total. Unlike
     _fetch_playlist_entries_api, this doesn't stop at the newest few — it's
     used when every video in the playlist needs to be considered, not just
     the most recent ones (see fetch_playlist_entries_by_views()). `cap`
     bounds quota/runtime on an unexpectedly huge playlist; none of this
     channel's topic playlists are anywhere near it. Skips deleted/private
-    placeholder entries. Returns None on any failure (so a caller can tell
+    placeholder entries, and skips a video that appears in the playlist more
+    than once (YouTube allows adding the same video twice — this used to put
+    the same video in a topic card's rotation pool twice). `published` is
+    the video's own upload date (contentDetails.videoPublishedAt), falling
+    back to the date it was added to the playlist; it's used to order the
+    "What we cover" cards. Returns None on any failure (so a caller can tell
     "couldn't load it" apart from a playlist that loaded but is genuinely
     empty, which returns [])."""
     entries = []
+    seen_ids = set()
     page_token = ""
     try:
         while len(entries) < cap:
@@ -385,7 +392,11 @@ def fetch_playlist_video_ids_api(playlist_id, api_key, cap=200):
                 title = (snippet.get("title") or "").strip()
                 if not video_id or not title or title in ("Deleted video", "Private video"):
                     continue
-                entries.append({"video_id": video_id, "title": title})
+                if video_id in seen_ids:
+                    continue
+                seen_ids.add(video_id)
+                published = content_details.get("videoPublishedAt") or snippet.get("publishedAt", "")
+                entries.append({"video_id": video_id, "title": title, "published": published})
             page_token = data.get("nextPageToken")
             if not page_token:
                 break
@@ -450,14 +461,17 @@ def fetch_video_stats(video_ids, api_key):
 
 
 def fetch_playlist_entries_by_views(playlist_id, api_key, limit=5):
-    """Most-viewed-first list of {video_id, title, views} across every
-    full-length video in a playlist — YouTube Shorts are excluded entirely
-    (see SHORTS_MAX_DURATION_SECONDS), so one can never win a spot in a
-    topic's rotation pool no matter how many views it has. Used to build
-    each topic's rotation pool of proven, popular videos on the homepage
-    instead of just its newest (see build_topics_grid_html()). Returns None
-    if the playlist can't be listed at all (a load failure), and [] if it
-    loaded but has no full-length videos (empty, or Shorts only)."""
+    """Most-viewed-first list of {video_id, title, published, views} across
+    every full-length video in a playlist — YouTube Shorts are excluded
+    entirely (see SHORTS_MAX_DURATION_SECONDS), so one can never win a spot
+    in a topic's rotation pool no matter how many views it has. Used to
+    build each topic's rotation pool of proven, popular videos on the
+    homepage instead of just its newest (see build_topics_grid_html()).
+    `limit=None` returns every full-length video (needed to find the
+    playlist's newest one, which may not be among its most viewed). Each
+    video appears at most once. Returns None if the playlist can't be listed
+    at all (a load failure), and [] if it loaded but has no full-length
+    videos (empty, or Shorts only)."""
     entries = fetch_playlist_video_ids_api(playlist_id, api_key)
     if entries is None:
         return None
@@ -465,7 +479,11 @@ def fetch_playlist_entries_by_views(playlist_id, api_key, limit=5):
         return []
     stats = fetch_video_stats([e["video_id"] for e in entries], api_key)
     full_length = []
+    seen_ids = set()
     for e in entries:
+        if e["video_id"] in seen_ids:
+            continue
+        seen_ids.add(e["video_id"])
         s = stats.get(e["video_id"], {})
         duration_seconds = s.get("duration_seconds")
         if duration_seconds is not None and duration_seconds <= SHORTS_MAX_DURATION_SECONDS:
@@ -516,8 +534,9 @@ def fetch_channel_playlists(api_key):
     minus anything in EXCLUDED_TOPIC_PLAYLIST_IDS. This replaces the old
     hardcoded TOPIC_PLAYLISTS list — a new playlist created on the channel
     shows up here automatically, no code change needed. Sorted newest-
-    created-first, so a freshly made playlist appears at the front of
-    'What we cover'. Returns None on any failure (distinct from an empty
+    created-first; build_topics_grid_html() then re-sorts by each
+    playlist's newest video, so this order only matters as a tie-breaker.
+    Returns None on any failure (distinct from an empty
     list, which is a valid — if unusual — "no topic playlists" result)."""
     channel_id = fetch_channel_id(api_key)
     if not channel_id:
@@ -558,7 +577,8 @@ def fetch_channel_playlists(api_key):
 
 def build_topics_grid_html():
     """One card per playlist discovered on the channel (via the YouTube
-    Data API). Each card's static content (used for search engines and any
+    Data API), ordered so the playlist with the most recently uploaded
+    full-length video comes first. Each card's static content (used for search engines and any
     visitor without JavaScript) is that playlist's single most-viewed
     video. Alongside it, the card carries a `data-pool` JSON attribute
     listing its top TOPIC_POOL_SIZE most-viewed videos — script.js reads
@@ -604,18 +624,11 @@ def build_topics_grid_html():
         return None
     latest_video_id = latest_entries[0]["video_id"]
 
-    cards = []
-    # Tracks every video already claimed by an earlier (= more recently
-    # created, per fetch_channel_playlists' sort order) topic playlist, plus
-    # the homepage's featured 'Latest episode' video, so later playlists
-    # never pick a video that's already shown elsewhere on the homepage.
-    used_video_ids = {latest_video_id}
+    # Step 1: load every playlist first (all full-length videos, most-viewed
+    # first), so the cards can be ordered before any videos are claimed.
+    loaded = []
     for pl in topic_playlists:
-        # Pull more candidates than we need (cheap — fetch_playlist_entries_by_views
-        # already fetches stats for the whole playlist regardless of `limit`;
-        # this only changes how many of those it returns) so there's room
-        # left over after dropping anything in used_video_ids.
-        candidates = fetch_playlist_entries_by_views(pl["id"], api_key, limit=TOPIC_POOL_SIZE + 12)
+        candidates = fetch_playlist_entries_by_views(pl["id"], api_key, limit=None)
         if candidates is None:
             # A real load failure — can't tell what's in there, so don't
             # risk publishing a grid that silently drops a topic.
@@ -627,6 +640,24 @@ def build_topics_grid_html():
             # Deterministic, so it can't cause the auto-commit loop.
             print(f"::warning::Skipping playlist '{pl['title']}' in 'What we cover' — no full-length videos (empty or Shorts only).")
             continue
+        newest = max((e.get("published") or "") for e in candidates)
+        loaded.append((pl, candidates, newest))
+
+    # Step 2: order the cards — the playlist with the most recently uploaded
+    # full-length video comes first. Ties (or missing dates) fall back to
+    # playlist creation date, then playlist ID, so the order is fully
+    # deterministic run to run (required — see docs/EPISODE_SYNC.md's
+    # auto-commit-loop incident). Only the card ORDER uses upload dates;
+    # what each card shows is still its most-viewed videos.
+    loaded.sort(key=lambda t: (t[2], t[0].get("published") or "", t[0]["id"]), reverse=True)
+
+    cards = []
+    # Tracks every video already claimed by an earlier card (in the order
+    # above), plus the homepage's featured 'Latest episode' video, so later
+    # cards never pick a video that's already shown elsewhere on the
+    # homepage.
+    used_video_ids = {latest_video_id}
+    for pl, candidates, _newest in loaded:
         pool = [e for e in candidates if e["video_id"] not in used_video_ids]
         if not pool:
             # Every candidate is already claimed by another topic (likely on
